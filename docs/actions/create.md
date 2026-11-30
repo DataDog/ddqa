@@ -37,6 +37,16 @@ This section displays the list of candidates for assignment. Clicking will rende
   ![Creation screen candidates](../assets/images/creation-screen-candidates.png){ loading=lazy width="300" role="img" }
 </figure>
 
+### Skipping candidates
+
+To exclude a candidate from issue creation regardless of its [pending assignments](#pending-assignments), skip it using any of the following on the highlighted candidate:
+
+- press ++x++
+- double-click the candidate (pressing ++enter++ twice in quick succession also works)
+- click the `Skip` button above the creation button
+
+Skipped candidates are marked with `✗` and a struck-through title, and are not counted as assigned. Their team toggles are preserved, so skipping the candidate again (the button then reads `Include`) restores the previous assignments. Skipping only applies to the current session.
+
 ### Title
 
 This section displays a short description about the candidate, using the title for PRs and Git metadata for direct commits.
