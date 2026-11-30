@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 from __future__ import annotations
 
+import time
 import typing
 from collections import defaultdict
 
@@ -37,6 +38,9 @@ class Candidate:
         labels = {label.name for label in candidate.labels}
         ignored = labels.intersection(repo_config.ignored_labels)
         self.assignments: dict[str, bool] = {}
+        # Skipped candidates never get cards, regardless of team assignments, which are preserved
+        # so that un-skipping restores the previous selection
+        self.skipped = False
 
         for team_name, team_data in repo_config.teams.items():
             if candidate.assigned_teams:
@@ -50,11 +54,22 @@ class Candidate:
 
     @property
     def assigned(self) -> bool:
-        return any(self.assignments.values())
+        return not self.skipped and any(self.assignments.values())
 
     @property
     def status_indicator(self) -> str:
+        if self.skipped:
+            return '✗'
+
         return '✓' if self.assigned else ''
+
+    @property
+    def title_display(self) -> str:
+        title = escape(self.data.title.strip())
+        return f'[strike dim]{title}[/]' if self.skipped else title
+
+    def toggle_skip(self) -> None:
+        self.skipped = not self.skipped
 
     def assign_team(self, team_name: str, *, assigned: bool):
         self.assignments[team_name] = assigned
@@ -69,6 +84,10 @@ class Candidate:
 
 
 class CandidateListing(DataTable):
+    BINDINGS = [
+        Binding('x', 'toggle_skip', 'Skip/include', show=False),
+    ]
+    DOUBLE_CLICK_INTERVAL = 0.5
     DEFAULT_CSS = """
     CandidateListing {
         height: 1fr;
@@ -97,10 +116,39 @@ class CandidateListing(DataTable):
         self.auto_mode = auto_mode
 
         self.candidates: dict[int, Candidate] = {}
+        self.creating = False
+        self.__last_selection: tuple[int, float] | None = None
 
     @property
     def assigned(self) -> bool:
         return any(candidate.assigned for candidate in self.candidates.values())
+
+    def action_toggle_skip(self) -> None:
+        if self.creating or self.cursor_row not in self.candidates:
+            return
+
+        candidate = self.candidates[self.cursor_row]
+        candidate.toggle_skip()
+
+        row_key = str(self.cursor_row)
+        self.update_cell(row_key, 'status', candidate.status_indicator)
+        self.update_cell(row_key, 'title', candidate.title_display)
+        self.sidebar.update_assignment_status(override_is_loading_flag=False)
+        self.sidebar.update_skip_button(candidate)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        # Textual 0.45 has no native double-click, and every click posts a selection, so detect
+        # two selections of the same row in quick succession
+        now = time.monotonic()
+        if (
+            self.__last_selection is not None
+            and self.__last_selection[0] == event.cursor_row
+            and now - self.__last_selection[1] <= self.DOUBLE_CLICK_INTERVAL
+        ):
+            self.__last_selection = None
+            self.action_toggle_skip()
+        else:
+            self.__last_selection = (event.cursor_row, now)
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -148,7 +196,7 @@ class CandidateListing(DataTable):
 
                     candidate = Candidate(model, self.app.repo, self.app.github.cache)
                     self.candidates[num_candidates] = candidate
-                    self.add_row(candidate.status_indicator, escape(model.title.strip()), key=str(num_candidates))
+                    self.add_row(candidate.status_indicator, candidate.title_display, key=str(num_candidates))
                     num_candidates += 1
 
         if not num_candidates:
@@ -165,6 +213,7 @@ class CandidateListing(DataTable):
             await self.sidebar.create_cards_or_exit()
 
     async def create(self) -> None:
+        self.creating = True
         candidates: dict[int, Candidate] = {}
         for candidate in self.candidates.values():
             if candidate.assigned:
@@ -269,7 +318,7 @@ class CandidateSidebar(LabeledBox):
         height: 1fr;
     }
 
-    #sidebar-button {
+    #sidebar-button, #sidebar-skip-button {
         border: none;
         width: 100%;
     }
@@ -291,13 +340,15 @@ class CandidateSidebar(LabeledBox):
         self.__status = StatusLabel()
         self.__listing = CandidateListing(self, previous_ref, current_ref, labels, pr_labels, auto_mode=auto_mode)
         self.__button = Button('Create', variant='primary', disabled=True, id='sidebar-button')
+        self.__skip_button = Button('Skip', disabled=True, id='sidebar-skip-button')
+        self.__skip_button.tooltip = 'Skip/include the highlighted PR regardless of teams (key: x, or double-click)'
         self.__auto_mode = auto_mode
 
         super().__init__(
             '',
             Container(self.__status, id='sidebar-status'),
             Container(self.__listing, id='sidebar-listing'),
-            Container(self.__button, id='sidebar-button-container'),
+            Container(self.__skip_button, self.__button, id='sidebar-button-container'),
         )
 
     @property
@@ -313,8 +364,20 @@ class CandidateSidebar(LabeledBox):
         return self.__button
 
     @property
+    def skip_button(self) -> Button:
+        return self.__skip_button
+
+    @property
     def auto_mode(self) -> bool:
         return self.__auto_mode
+
+    def update_skip_button(self, candidate: Candidate) -> None:
+        if self.listing.creating:
+            self.skip_button.disabled = True
+            return
+
+        self.skip_button.disabled = False
+        self.skip_button.label = 'Include' if candidate.skipped else 'Skip'
 
     def update_assignment_status(self, *, override_is_loading_flag: bool = True) -> None:
         assigned = 0
@@ -331,13 +394,19 @@ class CandidateSidebar(LabeledBox):
         self.label.update(f' {assigned} / {len(self.listing.candidates)} ')
         self.status.update('Ready for creation' if assigned else 'No candidates assigned')
 
-    async def on_button_pressed(self, _event: Button.Pressed) -> None:
+    async def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button is self.skip_button:
+            self.listing.action_toggle_skip()
+            self.listing.focus()
+            return
+
         await self.create_cards_or_exit()
 
     async def create_cards_or_exit(self) -> None:
         if str(self.button.label) == 'Create':
             self.button.disabled = True
             self.button.label = 'Exit'
+            self.skip_button.disabled = True
 
             for widget in self.app.query_one('#candidate-assignments').children:
                 await widget.remove()
@@ -546,7 +615,9 @@ class CreateScreen(Screen):
     async def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         listing = self.query_one(CandidateListing)
         content = self.query_one(CandidateRendering)
-        await content.render_candidate(listing.candidates[event.cursor_row])
+        candidate = listing.candidates[event.cursor_row]
+        self.query_one(CandidateSidebar).update_skip_button(candidate)
+        await content.render_candidate(candidate)
 
     async def on_switch_changed(self, event: Switch.Changed) -> None:
         listing = self.query_one(CandidateListing)

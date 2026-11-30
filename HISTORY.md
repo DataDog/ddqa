@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+***Added:***
+
+- Allow skipping a candidate in the `create` screen regardless of its team assignments, using the `x` key, a double-click, or the new `Skip` button
+
 ## 0.6.0 - 2025-08-12
 
 - Fix the GitHub query to retrieve Pull Requests by hashes 
