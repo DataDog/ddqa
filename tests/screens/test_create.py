@@ -839,6 +839,112 @@ class TestAssignment:
             assert str(sidebar.status.render()) == 'Ready for creation'
             assert not sidebar.button.disabled
 
+    async def test_skip(self, app, git_repository, helpers, mock_pull_requests):
+        app.configure(
+            git_repository,
+            caching=True,
+            data={
+                'github': {'user': 'foo', 'token': 'bar'},
+                'jira': {'email': 'foo@bar.baz', 'token': 'bar'},
+                'datadog': {'api_key': 'baz', 'app_key': 'baz'},
+            },
+            github_teams={'foo-team': ['github-foo1'], 'bar-team': ['github-bar1']},
+        )
+        repo_config = dict(app.repo.model_dump())
+        repo_config['teams'] = {
+            'foo': {
+                'jira_project': 'FOO',
+                'jira_issue_type': 'Foo-Task',
+                'jira_statuses': {'TODO': 'Backlog', 'IN PROGRESS': 'Sprint', 'DONE': 'Done'},
+                'github_team': 'foo-team',
+                'github_labels': ['foo-label'],
+            },
+            'bar': {
+                'jira_project': 'BAR',
+                'jira_issue_type': 'Bar-Task',
+                'jira_statuses': {'TODO': 'Backlog', 'IN PROGRESS': 'Sprint', 'DONE': 'Done'},
+                'github_team': 'bar-team',
+                'github_labels': ['bar-label'],
+            },
+        }
+        app.save_repo_config(repo_config)
+
+        mock_pull_requests(
+            {
+                'number': '2',
+                'title': 'title2',
+                'user': {'login': 'username2', 'html_url': 'https://github.com/username2'},
+                'labels': [{'name': 'foo-label', 'color': '632ca6'}, {'name': 'bar-label', 'color': '632ca6'}],
+                'body': 'foo2\r\nbar2',
+            },
+            {
+                'number': '2',
+                'title': 'title2',
+                'user': {'login': 'username2', 'html_url': 'https://github.com/username2'},
+                'labels': [{'name': 'foo-label', 'color': '632ca6'}, {'name': 'bar-label', 'color': '632ca6'}],
+                'body': 'foo2\r\nbar2',
+            },
+            {},
+            {
+                'number': '1',
+                'title': 'title1',
+                'user': {'login': 'username1', 'html_url': 'https://github.com/username1'},
+                'labels': [{'name': 'bar-label', 'color': '632ca6'}],
+                'body': 'foo1\r\nbar1',
+            },
+        )
+
+        async with app.run_test() as pilot:
+            await pilot.pause(helpers.ASYNC_WAIT)
+
+            sidebar = app.query_one(CandidateSidebar)
+            table = sidebar.listing
+            assert table.get_row_at(0) == ['✓', 'title2']
+            assert table.get_row_at(2) == ['✓', 'title1']
+            assert str(sidebar.label.render()) == ' 2 / 3 '
+            assert str(sidebar.skip_button.label) == 'Skip'
+            assert not sidebar.skip_button.disabled
+
+            # Keyboard shortcut skips the highlighted candidate regardless of its (multiple) team assignments
+            candidate = table.candidates[0]
+            assignments_before = dict(candidate.assignments)
+            app.set_focus(table)
+            await pilot.press('x')
+            assert candidate.skipped
+            assert not candidate.assigned
+            assert candidate.assignments == assignments_before
+            assert table.get_row_at(0) == ['✗', '[strike dim]title2[/]']
+            assert str(sidebar.label.render()) == ' 1 / 3 '
+            assert str(sidebar.status.render()) == 'Ready for creation'
+            assert str(sidebar.skip_button.label) == 'Include'
+            assert not sidebar.button.disabled
+
+            # Skip button acts on the highlighted candidate
+            table.cursor_coordinate = Coordinate(2, 0)
+            await pilot.pause(helpers.ASYNC_WAIT)
+            assert str(sidebar.skip_button.label) == 'Skip'
+            await pilot.click('#sidebar-skip-button')
+            assert table.candidates[2].skipped
+            assert table.get_row_at(2) == ['✗', '[strike dim]title1[/]']
+            assert str(sidebar.label.render()) == ' 0 / 3 '
+            assert str(sidebar.status.render()) == 'No candidates assigned'
+            assert sidebar.button.disabled
+            assert app.focused is table
+
+            # Double selection of the same row toggles it back, restoring the previous team assignments
+            table.action_select_cursor()
+            table.action_select_cursor()
+            await pilot.pause(helpers.ASYNC_WAIT)
+            assert not table.candidates[2].skipped
+            assert table.get_row_at(2) == ['✓', 'title1']
+            assert str(sidebar.label.render()) == ' 1 / 3 '
+            assert not sidebar.button.disabled
+
+            # A single selection does not toggle
+            table.action_select_cursor()
+            await pilot.pause(helpers.ASYNC_WAIT)
+            assert not table.candidates[2].skipped
+
     async def test_ignored_labels(self, app, git_repository, helpers, mock_pull_requests):
         app.configure(
             git_repository,
