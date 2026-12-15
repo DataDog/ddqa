@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ***Added:***
 
 - Allow skipping a candidate in the `create` screen regardless of its team assignments, using the `x` key, a double-click, or the new `Skip` button
+- Honor `exclude_members` when matching a pull request author to a team, so excluded authors fall back to label-based assignment
 
 ## 0.6.0 - 2025-08-12
 

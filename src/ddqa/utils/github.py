@@ -84,6 +84,9 @@ class GitHubRepository:
         self, client: ResponsiveNetworkClient, user: str, teams: dict[str, TeamConfig]
     ) -> str | None:
         for team_name, team_config in teams.items():
+            if user in team_config.exclude_members:
+                continue
+
             members = await self.get_team_members(client, team_config.github_team)
             if user in members:
                 return team_name

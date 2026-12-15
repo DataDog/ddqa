@@ -1215,3 +1215,27 @@ class TestAuthorTeam:
 
         result = await app.github.get_author_team(ResponsiveNetworkClient(Static()), 'unknown-user', teams)
         assert result is None
+
+    async def test_author_excluded_from_first_team(self, app, git_repository, mocker, teams):
+        app.configure(
+            git_repository,
+            caching=True,
+            data={
+                'github': {'user': 'foo', 'token': 'bar'},
+                'jira': {'email': 'foo@bar.baz', 'token': 'bar'},
+                'datadog': {'api_key': 'baz', 'app_key': 'baz'},
+            },
+        )
+        teams['foo'].exclude_members = ['alice']
+
+        mocker.patch(
+            'httpx.AsyncClient.get',
+            return_value=Response(
+                200,
+                request=Request('GET', ''),
+                content=json.dumps([{'login': 'alice', 'type': 'User'}]),
+            ),
+        )
+
+        result = await app.github.get_author_team(ResponsiveNetworkClient(Static()), 'alice', teams)
+        assert result == 'bar'

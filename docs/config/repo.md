@@ -127,4 +127,4 @@ This is the name of a Jira [project component](https://support.atlassian.com/jir
 
 Key: `exclude_members`
 
-This is an array of GitHub usernames who should be excluded from QA participation.
+This is an array of GitHub usernames who should be excluded from QA participation. An author listed here is also not matched to this team when assigning their pull requests, so they fall back to label-based assignment unless another configured team includes them.
